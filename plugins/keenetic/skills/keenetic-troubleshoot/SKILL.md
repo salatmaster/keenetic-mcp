@@ -59,7 +59,7 @@ with `list_interfaces { "kind": "vpn" }`.
 Read the `proxy-stat` table in that output: compare `R.Sent` with `A.Rcvd` per
 upstream. A tunnel can be up and carry everything else while one upstream
 barely answers through it (seen: 1.1.1.1 bound to the default WireGuard
-tunnel, 297 sent / 12 answered — clients got timeouts or REFUSED for random
+tunnel, 297 sent / 12 answered: clients got timeouts or REFUSED for random
 hosts, while `get_internet_status` still said `dnsAccessible: true`). Upstreams
 are in `show/rc/ip/name-server`, bound per interface. Fix: add a second and
 third upstream on the default-gateway interface only

@@ -153,6 +153,70 @@ describe.skipIf(!hasArgon2)('Session over ndw4', () => {
   });
 });
 
+describe.skipIf(!hasArgon2)('Session on a router that advertises ndw4 and does not answer it', () => {
+  // Seen on a Netcraze Speedster: both schemes in the 401, and the first ndw4
+  // request comes back as a bare 401 with no X-NDM-Data, while ndw2 still works.
+  function silentNdw4Router(offersNdw2: boolean) {
+    const posts: Array<Record<string, string>> = [];
+    let probes = 0;
+    let authenticated = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        if (new URL(String(url)).pathname !== '/auth') {
+          return new Response(authenticated ? '{}' : null, { status: authenticated ? 200 : 401 });
+        }
+        if (init?.method !== 'POST') {
+          probes += 1;
+          const challenge = `c${probes}`;
+          return new Response(null, {
+            status: 401,
+            headers: offersNdw2
+              ? {
+                  'WWW-Authenticate':
+                    `x-ndw2-interactive realm="R" challenge="${challenge}", x-ndw4-interactive endpoint="/auth" data="e30="`,
+                  'X-NDM-Realm': 'R',
+                  'X-NDM-Challenge': challenge
+                }
+              : { 'WWW-Authenticate': 'x-ndw4-interactive endpoint="/auth" data="e30="' }
+          });
+        }
+        const body = JSON.parse(String(init.body)) as Record<string, string>;
+        posts.push(body);
+        if (body['password'] === undefined) return new Response(null, { status: 401 });
+        const md5 = crypto.createHash('md5').update(`${LOGIN}:R:${PASSWORD}`).digest('hex');
+        // The key must be made from the challenge of the probe sent after ndw4
+        // failed: the first one is spent by then.
+        const key = crypto.createHash('sha256').update(`c${probes}${md5}`).digest('hex');
+        authenticated = probes === 2 && body['password'] === key;
+        return new Response(null, { status: authenticated ? 200 : 401 });
+      })
+    );
+    return posts;
+  }
+
+  it('logs in over ndw2 with a fresh challenge', async () => {
+    const posts = silentNdw4Router(true);
+
+    const session = new Session({ host: '192.0.2.1', login: LOGIN, password: PASSWORD });
+    const res = await session.request('GET', '/rci/show/version');
+
+    expect(res.status).toBe(200);
+    expect(posts.map(b => Object.keys(b).sort())).toEqual([
+      ['login', 'nonce'],
+      ['login', 'password']
+    ]);
+  });
+
+  it('still reports the ndw4 failure when ndw2 is not offered', async () => {
+    const posts = silentNdw4Router(false);
+
+    const session = new Session({ host: '192.0.2.1', login: LOGIN, password: PASSWORD });
+    await expect(session.request('GET', '/rci/show/version')).rejects.toThrow(/ndw4: no X-NDM-Data/);
+    expect(posts).toHaveLength(1);
+  });
+});
+
 describe('Session on a Node without argon2', () => {
   class OldNodeSession extends Session {
     protected override ndw4Available(): boolean {

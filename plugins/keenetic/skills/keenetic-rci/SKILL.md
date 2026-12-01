@@ -58,6 +58,18 @@ References clean up on their own: removing `Wireguard1` also dropped the
 
 Confirmed on KeeneticOS 5.1.1.
 
+## Adding a domain to a routing list
+
+Lists live in `show/rc/object-group/fqdn` (about 18 KB with a long list). An
+entry is added one per command, the group named in `name`:
+
+```json
+{"object-group": {"fqdn": {"name": "domain-list0", "include": {"address": "example.com"}}}}
+```
+
+Success answers `"domain-list0": added included FQDN "example.com".` A domain
+covers its subdomains. Several entries go as an array of such objects.
+
 ## Three traps
 
 **A wrong field name looks exactly like success.** Send a field into a branch

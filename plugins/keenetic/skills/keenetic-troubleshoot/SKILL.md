@@ -56,6 +56,24 @@ rci_call { "method": "GET", "path": "show/dns-proxy" }
 Then confirm the tunnel or upstream the DNS traffic depends on is actually up
 with `list_interfaces { "kind": "vpn" }`.
 
+Read the `proxy-stat` table in that output and compare `R.Sent` with `A.Rcvd`
+per upstream. A tunnel can be up and carry everything else while the one
+upstream bound to it barely answers (seen: 297 sent, 12 answered). Clients then
+get timeouts or REFUSED for random hosts, and `get_internet_status` still says
+`dnsAccessible: true`.
+
+Upstreams are in `show/rc/ip/name-server`, each bound to an interface. The fix
+is a second and third upstream on the interface that carries the default route;
+the router prefers whichever answers:
+
+```json
+{"ip": {"name-server": {"address": "9.9.9.9", "domain": "", "interface": "Wireguard1"}}}
+```
+
+Verify with `dig @<router> <host>` for several hosts and read `proxy-stat`
+again. Query the router, not a public resolver: what a client gets from 1.1.1.1
+says nothing about the router's own upstream.
+
 ## "One device cannot get online"
 
 ```
@@ -127,6 +145,28 @@ This reports when the configuration last changed, which user did it, through
 which interface, and whether there are unsaved changes. If `unsavedChanges` is
 true, a reboot returns the router to its last saved state, which is the fastest
 way back if a recent change is the cause.
+
+## "One site does not open, the rest do" (domain-based routing)
+
+When the default route is a VPN tunnel and some domains go direct through an
+`object-group fqdn` list and a `dns-proxy route`, a domain that is in the list
+can still leave through the tunnel. The router adds the direct route only when
+it answers the DNS query itself. A client that resolves names elsewhere (a VPN
+app that sets its own DNS, DoH in the browser) never triggers it.
+
+- Ask which resolver the client uses. Resolve the host through the router with
+  `dig @<router> <host>` and retry the site: if it opens now, this was the cause.
+- If the client has to keep its own DNS, add the service's IP subnets to the
+  same group: IP entries route without any DNS query.
+- A service listed only in part breaks in its own way: sign-in goes direct, the
+  rest through the tunnel, and the service sees one session from two countries.
+  It typically works on mobile data and fails on Wi-Fi. Follow the redirect
+  chain (`curl -sL -o /dev/null -w '%{url_effective}' <url>`), list every host
+  the service uses, and add whole domains rather than single hosts. A
+  `traceroute -n -m 3 <ip>` from a client per host shows which link each takes.
+- After a domain is added, its route appears only when the router's cached DNS
+  answer expires, which takes minutes. A host still going through the tunnel
+  right after the change does not mean the change failed: retry first.
 
 ## Before changing anything
 

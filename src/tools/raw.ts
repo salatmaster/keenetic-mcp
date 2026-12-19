@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
+import { ValidationError } from '../router/errors.js';
 import { fail, guard, ok, READ_ONLY, type ToolContext, type ToolResult } from './registry.js';
 
 type RawBody = string | Record<string, unknown> | unknown[];
@@ -25,14 +26,14 @@ function decodeBody(body: RawBody): unknown {
   try {
     parsed = JSON.parse(body);
   } catch {
-    throw new Error(
+    throw new ValidationError(
       `The body is a string that is not JSON: ${body.slice(0, 60)}. Send the command as ` +
         'JSON, for example {"show": {"version": {}}}.'
     );
   }
 
   if (typeof parsed !== 'object' || parsed === null) {
-    throw new Error(
+    throw new ValidationError(
       `The body decoded to a ${typeof parsed}, not a command tree. Send an object such as ` +
         '{"show": {"version": {}}}, or an array of them for a batch.'
     );
@@ -83,19 +84,19 @@ export function registerRawTool(server: McpServer, ctx: ToolContext): void {
       let result: unknown;
 
       if (method === 'GET') {
-        if (!path) return fail(new Error('GET needs a path, for example "show/version".'));
+        if (!path) return fail(new ValidationError('GET needs a path, for example "show/version".'));
         result = await ctx.client.rci.get(path);
       } else {
         if (ctx.readOnly) {
           return fail(
-            new Error(
+            new ValidationError(
               'This server is running read-only, so POST is refused. Use GET to read, or ' +
                 'ask the user to restart the server without --read-only.'
             )
           );
         }
         if (body === undefined) {
-          return fail(new Error('POST needs a body, for example {"show": {"version": {}}}.'));
+          return fail(new ValidationError('POST needs a body, for example {"show": {"version": {}}}.'));
         }
         result = await ctx.client.rci.post(decodeBody(body));
       }

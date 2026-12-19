@@ -54,6 +54,9 @@ describe('rci_call', () => {
     const result = await handlers['rci_call']!({ method: 'POST', body: 'show version' });
     expect(result.isError).toBe(true);
     expect(text(result)).toMatch(/not JSON/i);
+    // A bad argument is not a connectivity problem, so the advice is to fix it.
+    expect(text(result)).toMatch(/Correct the arguments/);
+    expect(text(result)).not.toMatch(/connectivity/);
     expect(post).not.toHaveBeenCalled();
   });
 

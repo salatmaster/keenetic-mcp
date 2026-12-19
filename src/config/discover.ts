@@ -1,6 +1,7 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join, posix, win32 } from 'node:path';
 import { asRecord } from '../shape/record.js';
+import { readJsonObject } from './json-file.js';
 
 export function gatewayCommand(platform: NodeJS.Platform): { command: string; args: string[] } {
   if (platform === 'darwin') return { command: 'route', args: ['-n', 'get', 'default'] };
@@ -83,16 +84,8 @@ function asRouter(value: unknown): StoredRouter | null {
   return { host: v.host, login: v.login };
 }
 
-async function readFileObject(dir: string): Promise<Record<string, unknown>> {
-  try {
-    return asRecord(JSON.parse(await readFile(join(dir, FILE), 'utf8')));
-  } catch {
-    return {};
-  }
-}
-
 export async function readStoredConfig(dir: string): Promise<StoredConfig> {
-  const raw = await readFileObject(dir);
+  const raw = await readJsonObject(join(dir, FILE));
   const entries = Object.entries(asRecord(raw['profiles']));
   // fromEntries defines own properties, so a "__proto__" key stays a key.
   const profiles = Object.fromEntries(
@@ -118,7 +111,7 @@ export async function writeStoredRouter(
   router: StoredRouter,
   profile?: string
 ): Promise<string> {
-  const raw = await readFileObject(dir);
+  const raw = await readJsonObject(join(dir, FILE));
   const entry = { host: router.host, login: router.login };
   if (profile) {
     raw['profiles'] = { ...asRecord(raw['profiles']), [profile]: entry };

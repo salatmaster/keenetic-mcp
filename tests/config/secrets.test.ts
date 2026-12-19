@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -86,6 +86,17 @@ describe('createSecretStore', () => {
 
     const info = await stat(join(dir, 'secrets.json'));
     expect(info.mode & 0o077, 'the fallback file must not be group or world readable').toBe(0);
+  });
+
+  it('refuses to save over a fallback file it cannot parse', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kn-sec-'));
+    const broken = '{"admin@192.0.2.1":"hunter2",}';
+    await writeFile(join(dir, 'secrets.json'), broken, 'utf8');
+    const failing = vi.fn().mockRejectedValue(new Error('ENOENT'));
+    const store = createSecretStore('linux', failing as unknown as Runner, dir);
+
+    await expect(store.save('admin@192.0.2.2', 'swordfish')).rejects.toThrow(/secrets\.json is not valid JSON/);
+    await expect(readFile(join(dir, 'secrets.json'), 'utf8')).resolves.toBe(broken);
   });
 
   it('reports the keychain and writes no fallback file when the keychain really worked', async () => {

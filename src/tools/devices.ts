@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
+import { ValidationError } from '../router/errors.js';
 import { capList } from '../shape/budget.js';
 import { projectDevice } from '../shape/project.js';
 import { fail, guard, ok, READ_ONLY, type ToolContext, type ToolResult } from './registry.js';
@@ -119,7 +120,7 @@ export function registerDeviceTools(server: McpServer, ctx: ToolContext): void {
     },
     guard(async ({ mac, ip, name }): Promise<ToolResult> => {
       if (!mac && !ip && !name) {
-        return fail(new Error('Supply one of mac, ip or name to identify the device.'));
+        return fail(new ValidationError('Supply one of mac, ip or name to identify the device.'));
       }
 
       const hosts = await fetchHosts(ctx);
@@ -133,7 +134,7 @@ export function registerDeviceTools(server: McpServer, ctx: ToolContext): void {
       if (!match) {
         const known = hosts.map(h => projectDevice(h).name).join(', ');
         return fail(
-          new Error(
+          new ValidationError(
             `No device matched. Known devices: ${known || 'none'}. ` +
               'Call list_devices to see them with their addresses.'
           )
@@ -173,7 +174,7 @@ export function registerDeviceTools(server: McpServer, ctx: ToolContext): void {
         priority === undefined
       ) {
         return fail(
-          new Error(
+          new ValidationError(
             'Nothing to change. Supply at least one of name, access, policy, schedule or priority.'
           )
         );

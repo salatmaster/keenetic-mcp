@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -137,6 +137,21 @@ describe('stored config', () => {
       router: { host: '198.51.100.1', login: 'root' },
       profiles: { parents: PARENTS }
     });
+  });
+
+  it('refuses to save over a config.json it cannot parse', async () => {
+    const dir = await fresh();
+    const broken = '{"host":"192.0.2.1","login":"admin","profiles":{"parents":{"host":"192.0.2.1","login":"admin"}},}';
+    await writeFile(join(dir, 'config.json'), broken, 'utf8');
+    await expect(writeStoredRouter(dir, PARENTS, 'office')).rejects.toThrow(/config\.json is not valid JSON/);
+    await expect(readFile(join(dir, 'config.json'), 'utf8')).resolves.toBe(broken);
+    await expect(readStoredConfig(dir)).rejects.toThrow(/not valid JSON/);
+  });
+
+  it('refuses a config.json that is not an object', async () => {
+    const dir = await fresh();
+    await writeFile(join(dir, 'config.json'), '[]', 'utf8');
+    await expect(writeStoredRouter(dir, HOME)).rejects.toThrow(/must hold a JSON object/);
   });
 
   it('skips a profile entry that is missing the fields it needs', async () => {

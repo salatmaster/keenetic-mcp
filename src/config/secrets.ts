@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { readJsonObject } from './json-file.js';
 
 const SERVICE = 'keenetic-mcp';
 
@@ -87,11 +88,7 @@ export function createSecretStore(
   const fallbackFile = join(fallbackDir, 'secrets.json');
 
   async function readFallback(): Promise<Record<string, string>> {
-    try {
-      return JSON.parse(await readFile(fallbackFile, 'utf8')) as Record<string, string>;
-    } catch {
-      return {};
-    }
+    return (await readJsonObject(fallbackFile)) as Record<string, string>;
   }
 
   async function writeFallbackFile(all: Record<string, string>): Promise<void> {

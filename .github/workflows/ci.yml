@@ -29,6 +29,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Lint
+        run: npm run lint
+
       # pretest builds, so the binary tests run against a real artefact.
       - name: Test
         run: npm test

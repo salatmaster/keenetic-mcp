@@ -118,6 +118,14 @@ describe('Session retry behaviour', () => {
   it('single-flight: three concurrent expired requests trigger exactly one POST /auth', async () => {
     let authPosts = 0;
     const seen = new Set<string>();
+    let releaseAuth!: () => void;
+    const authGate = new Promise<void>(resolve => {
+      releaseAuth = resolve;
+    });
+    let authPostStarted!: () => void;
+    const onAuthPost = new Promise<void>(resolve => {
+      authPostStarted = resolve;
+    });
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string | URL, init?: RequestInit) => {
@@ -125,7 +133,8 @@ describe('Session retry behaviour', () => {
         if (u.endsWith('/auth')) {
           if (init?.method === 'POST') {
             authPosts += 1;
-            await new Promise(resolve => setTimeout(resolve, 10));
+            authPostStarted();
+            await authGate;
             return new Response(null, { status: 200 });
           }
           return challengeResponse();
@@ -139,11 +148,14 @@ describe('Session retry behaviour', () => {
     );
 
     const session = new Session({ host: HOST, login: LOGIN, password: PASSWORD });
-    const results = await Promise.all([
+    const pending = Promise.all([
       session.request('GET', '/rci/a'),
       session.request('GET', '/rci/b'),
       session.request('GET', '/rci/c')
     ]);
+    await onAuthPost;
+    releaseAuth();
+    const results = await pending;
 
     expect(results.map(r => r.status)).toEqual([200, 200, 200]);
     expect(authPosts).toBe(1);

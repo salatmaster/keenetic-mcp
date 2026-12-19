@@ -28,6 +28,7 @@ jobs:
 
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run lint
       - run: npm test
 
       # The tag is the only place a release version exists. package.json carries

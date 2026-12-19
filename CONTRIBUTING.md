@@ -9,6 +9,7 @@ already landed, so this is not a formality.
 npm install
 npm test          # no router required
 npm run typecheck
+npm run lint
 npm run build
 ```
 

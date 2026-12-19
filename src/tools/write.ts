@@ -2,7 +2,7 @@ export interface WriteOutcome {
   applied: Record<string, unknown>;
   saved: false;
   unsavedChanges: true;
-  backup: string | null;
+  backup: string;
   note: string;
 }
 
@@ -34,7 +34,7 @@ export async function verifiedWrite<T>(opts: {
 
 export function describeWrite(
   applied: Record<string, unknown>,
-  backupPath: string | null
+  backupPath: string
 ): WriteOutcome {
   return {
     applied,

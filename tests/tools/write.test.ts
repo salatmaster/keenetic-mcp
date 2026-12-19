@@ -16,7 +16,7 @@ describe('verifiedWrite', () => {
 
 describe('describeWrite', () => {
   it('tells the caller that a reboot discards the change', () => {
-    expect(describeWrite({}, null).note).toMatch(/save_config/);
-    expect(describeWrite({}, null).note).toMatch(/reboot/i);
+    expect(describeWrite({}, '/tmp/backup.txt').note).toMatch(/save_config/);
+    expect(describeWrite({}, '/tmp/backup.txt').note).toMatch(/reboot/i);
   });
 });

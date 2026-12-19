@@ -1,10 +1,7 @@
 /** Base class for every error this package raises. */
 export abstract class KeeneticError extends Error {
   /** `guidance` is what the caller should do next, written for a model, not a human. */
-  protected constructor(
-    cause: string,
-    readonly guidance: string
-  ) {
+  protected constructor(cause: string, guidance: string) {
     super(`${cause} ${guidance}`);
     this.name = new.target.name;
   }

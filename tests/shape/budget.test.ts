@@ -51,4 +51,11 @@ describe('capText', () => {
     expect(out.length).toBeLessThan(1_000);
     expect(out).toContain('5000');
   });
+
+  it('keeps multi-byte text within the byte budget and whole characters', () => {
+    const out = capText('я😀'.repeat(1_000), 501);
+    const head = out.slice(0, out.indexOf('\n\n[truncated'));
+    expect(Buffer.byteLength(head, 'utf8')).toBeLessThanOrEqual(501);
+    expect(head).toBe(`${'я😀'.repeat(83)}я`);
+  });
 });

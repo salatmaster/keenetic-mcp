@@ -30,7 +30,12 @@ export function capList<T>(items: readonly T[], limit: number, maxBytes: number)
 }
 
 export function capText(text: string, maxBytes: number): string {
-  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
-  const head = text.slice(0, maxBytes);
+  const bytes = Buffer.from(text, 'utf8');
+  if (bytes.length <= maxBytes) return text;
+  // The budget is in bytes, so cut the bytes, and back off to the start of the
+  // character the cut lands in: Cyrillic takes two bytes a letter.
+  let end = maxBytes;
+  while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end--;
+  const head = bytes.subarray(0, end).toString('utf8');
   return `${head}\n\n[truncated: ${text.length} characters total, showing the first ${head.length}]`;
 }

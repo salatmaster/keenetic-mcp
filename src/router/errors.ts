@@ -33,9 +33,7 @@ export interface RciErrorDetails {
 }
 
 export class RciError extends KeeneticError {
-  readonly path: string;
   readonly code: string;
-  readonly ident: string;
 
   constructor(cause: string, details: RciErrorDetails) {
     super(
@@ -43,9 +41,7 @@ export class RciError extends KeeneticError {
       'The router rejected this command. The path may not exist on this firmware ' +
         'or the arguments may be wrong. Verify the path against get_system_info components.'
     );
-    this.path = details.path;
     this.code = details.code;
-    this.ident = details.ident;
   }
 }
 

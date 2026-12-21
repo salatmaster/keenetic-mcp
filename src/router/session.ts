@@ -26,6 +26,9 @@ function deriveAuthKey(
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
+/** The router listed ndw4 and then did not take part in its first step. */
+class Ndw4Unanswered extends AuthError {}
+
 /**
  * `crypto.argon2` arrived in Node 24.7. Looked up rather than imported, so the
  * module still loads on older Node, which keeps the old login.
@@ -149,10 +152,24 @@ export class Session {
     // 5.2 adds ndw4 and, on some builds, stops accepting ndw2 altogether:
     // a Hopper on 5.2 Beta 3 rejects the ndw2 key for the right password.
     const ndw4 = ndw4Endpoint(probe.headers.get('WWW-Authenticate'));
-    if (ndw4 && this.ndw4Available()) return this.authenticateNdw4(ndw4);
+    let ndw2 = probe;
+    if (ndw4 && this.ndw4Available()) {
+      try {
+        return await this.authenticateNdw4(ndw4);
+      } catch (err) {
+        // Some routers list ndw4 and answer its first request with a bare 401
+        // (a Speedster on 5.2 does, for an account that ndw2 still lets in).
+        // Nothing secret has been sent at that point, so ndw2 is tried when
+        // the router offered it. Its challenge is spent: ask for a new one.
+        const offersNdw2 = probe.headers.has('X-NDM-Realm') && probe.headers.has('X-NDM-Challenge');
+        if (!(err instanceof Ndw4Unanswered) || !offersNdw2) throw err;
+        ndw2 = await this.send('GET', '/auth');
+        if (ndw2.status === 200) return;
+      }
+    }
 
-    const realm = probe.headers.get('X-NDM-Realm');
-    const challenge = probe.headers.get('X-NDM-Challenge');
+    const realm = ndw2.headers.get('X-NDM-Realm');
+    const challenge = ndw2.headers.get('X-NDM-Challenge');
     if (!realm || !challenge) {
       throw new AuthError(
         ndw4
@@ -189,11 +206,14 @@ export class Session {
    */
   private async authenticateNdw4(endpoint: string): Promise<void> {
     const login = this.opts.login;
-    const rejected = (why: string): AuthError =>
-      new AuthError(`The router rejected credentials for user "${login}" (ndw4: ${why}).`);
+    const cause = (why: string): string =>
+      `The router rejected credentials for user "${login}" (ndw4: ${why}).`;
+    const rejected = (why: string): AuthError => new AuthError(cause(why));
 
     const clientNonce = randomBytes(16).toString('base64');
-    const challenge = await this.ndw4Phase(endpoint, { login, nonce: clientNonce }, rejected);
+    const challenge = await this.ndw4Phase(endpoint, { login, nonce: clientNonce }, why =>
+      why.startsWith('no X-NDM-Data') ? new Ndw4Unanswered(cause(why)) : rejected(why)
+    );
 
     const { salt, nonce, iter, memcost } = challenge;
     const saltBytes = typeof salt === 'string' ? Buffer.from(salt, 'base64') : Buffer.alloc(0);

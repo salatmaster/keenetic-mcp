@@ -1,5 +1,7 @@
 <h1 align="center">keenetic-mcp</h1>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-salatmaster-keenetic-mcp-ce013d9e/badge.svg)](https://www.tensorblock.co/mcp/servers/github-salatmaster-keenetic-mcp-ce013d9e)
+
 <p align="center">
   <b>VPN routing, separate networks and per-device rules on a Keenetic or Netcraze router,<br>
   set up in one sentence to Claude, Codex or Cursor. Checked on the router, and undone by a reboot<br>

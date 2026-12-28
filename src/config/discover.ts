@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, posix, win32 } from 'node:path';
+import { describeError } from '../router/session.js';
 import { asRecord } from '../shape/record.js';
 import { readJsonObject } from './json-file.js';
 
@@ -28,15 +29,33 @@ export function parseGateway(platform: NodeJS.Platform, stdout: string): string 
   return line?.match(IPV4)?.[1] ?? null;
 }
 
+function defaultProbeLog(message: string): void {
+  process.stderr.write(`${message}\n`);
+}
+
 /**
  * Confirms a host is a Keenetic by asking for /auth and reading the realm,
- * which is the same signal the session layer authenticates against. Anything
- * else answering on port 80 will not carry that header.
+ * which is the same signal the session layer authenticates against. Tries
+ * HTTPS first and falls back to HTTP so remote KeenDNS names work without
+ * requiring a URL scheme in the host value.
  */
 export async function identifyRouter(
   host: string,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  log: (message: string) => void = defaultProbeLog
 ): Promise<{ realm: string } | null> {
+  try {
+    const res = await fetchImpl(`https://${host}/auth`, {
+      signal: AbortSignal.timeout(4000),
+      redirect: 'manual'
+    });
+    const realm = res.headers.get('X-NDM-Realm');
+    return realm ? { realm } : null;
+  } catch (cause) {
+    const reason = describeError(cause);
+    log(`keenetic-mcp: HTTPS probe https://${host}/auth failed (${reason}), falling back to HTTP`);
+  }
+
   try {
     const res = await fetchImpl(`http://${host}/auth`, {
       signal: AbortSignal.timeout(4000),
@@ -44,7 +63,9 @@ export async function identifyRouter(
     });
     const realm = res.headers.get('X-NDM-Realm');
     return realm ? { realm } : null;
-  } catch {
+  } catch (cause) {
+    const reason = describeError(cause);
+    log(`keenetic-mcp: HTTP probe http://${host}/auth failed (${reason})`);
     return null;
   }
 }

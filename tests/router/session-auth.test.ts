@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { createHash } from 'node:crypto';
 import { Session } from '../../src/router/session.js';
-import { AuthError } from '../../src/router/errors.js';
+import { AuthError, TransportError } from '../../src/router/errors.js';
 
 const HOST = '192.0.2.1';
 const LOGIN = 'admin';
@@ -94,6 +94,99 @@ describe('Session authentication', () => {
 
     const session = new Session({ host: HOST, login: LOGIN, password: PASSWORD });
     await expect(session.request('GET', '/rci/show/version')).rejects.toThrow(/rejected credentials/i);
+  });
+
+  it('tries HTTPS first for bare hosts and reuses it without logging errors', async () => {
+    const seenUrls: string[] = [];
+    const logs: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        seenUrls.push(String(url));
+        return new Response('{"ok":true}', { status: 200 });
+      })
+    );
+
+    const session = new Session({
+      host: 'example.keenetic.link',
+      login: LOGIN,
+      password: PASSWORD,
+      log: msg => logs.push(msg)
+    });
+    await session.request('GET', '/rci/a');
+    await session.request('GET', '/rci/b');
+
+    expect(seenUrls).toEqual([
+      'https://example.keenetic.link/rci/a',
+      'https://example.keenetic.link/rci/b'
+    ]);
+    expect(logs).toEqual([]);
+  });
+
+  it('falls back to HTTP when HTTPS fails, logs it, and reuses HTTP thereafter', async () => {
+    const seenUrls: string[] = [];
+    const logs: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        const u = String(url);
+        seenUrls.push(u);
+        if (u.startsWith('https://')) {
+          throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
+        }
+        return new Response('{"ok":true}', { status: 200 });
+      })
+    );
+
+    const session = new Session({
+      host: '192.168.1.1',
+      login: LOGIN,
+      password: PASSWORD,
+      log: msg => logs.push(msg)
+    });
+    expect((await session.request('GET', '/rci/a')).status).toBe(200);
+    expect((await session.request('GET', '/rci/b')).status).toBe(200);
+
+    expect(seenUrls).toEqual([
+      'https://192.168.1.1/rci/a',
+      'http://192.168.1.1/rci/a',
+      'http://192.168.1.1/rci/b'
+    ]);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain('HTTPS');
+    expect(logs[0]).toContain('ECONNREFUSED');
+    expect(logs[0]).toContain('falling back to HTTP');
+  });
+
+  it('logs both HTTPS and HTTP failures and throws TransportError when neither connects', async () => {
+    const logs: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        const u = String(url);
+        if (u.startsWith('https://')) {
+          throw new TypeError('fetch failed', { cause: { code: 'EPROTO' } });
+        }
+        throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
+      })
+    );
+
+    const session = new Session({
+      host: '192.168.1.1',
+      login: LOGIN,
+      password: PASSWORD,
+      log: msg => logs.push(msg)
+    });
+    const error = await session.request('GET', '/rci/a').catch(err => err);
+
+    expect(error).toBeInstanceOf(TransportError);
+    expect((error as Error).message).toContain('EPROTO');
+    expect((error as Error).message).toContain('ECONNREFUSED');
+    expect(logs).toHaveLength(2);
+    expect(logs[0]).toContain('HTTPS');
+    expect(logs[0]).toContain('EPROTO');
+    expect(logs[1]).toContain('HTTP');
+    expect(logs[1]).toContain('ECONNREFUSED');
   });
 });
 

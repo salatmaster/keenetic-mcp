@@ -77,9 +77,51 @@ describe('identifyRouter', () => {
     const fetchImpl = vi.fn(async () => {
       throw new Error('ECONNREFUSED');
     });
+    const logs: string[] = [];
     await expect(
-      identifyRouter('192.0.2.1', fetchImpl as unknown as typeof fetch)
+      identifyRouter('192.0.2.1', fetchImpl as unknown as typeof fetch, msg => logs.push(msg))
     ).resolves.toBeNull();
+    expect(logs).toHaveLength(2);
+    expect(logs[0]).toContain('HTTPS');
+    expect(logs[1]).toContain('HTTP');
+  });
+
+  it('tries HTTPS first and does not fall back when HTTPS answers', async () => {
+    const seenUrls: string[] = [];
+    const logs: string[] = [];
+    const fetchImpl = vi.fn(async (url: string | URL) => {
+      seenUrls.push(String(url));
+      return new Response(null, { status: 401, headers: { 'X-NDM-Realm': 'Keenetic Hero' } });
+    });
+
+    await expect(
+      identifyRouter('example.keenetic.link', fetchImpl as unknown as typeof fetch, msg =>
+        logs.push(msg)
+      )
+    ).resolves.toEqual({ realm: 'Keenetic Hero' });
+    expect(seenUrls).toEqual(['https://example.keenetic.link/auth']);
+    expect(logs).toEqual([]);
+  });
+
+  it('falls back to HTTP when HTTPS fails and logs the HTTPS failure', async () => {
+    const seenUrls: string[] = [];
+    const logs: string[] = [];
+    const fetchImpl = vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      seenUrls.push(u);
+      if (u.startsWith('https://')) {
+        throw new Error('ECONNREFUSED');
+      }
+      return new Response(null, { status: 401, headers: { 'X-NDM-Realm': 'Keenetic Local' } });
+    });
+
+    await expect(
+      identifyRouter('192.168.1.1', fetchImpl as unknown as typeof fetch, msg => logs.push(msg))
+    ).resolves.toEqual({ realm: 'Keenetic Local' });
+    expect(seenUrls).toEqual(['https://192.168.1.1/auth', 'http://192.168.1.1/auth']);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain('HTTPS');
+    expect(logs[0]).toContain('ECONNREFUSED');
   });
 });
 

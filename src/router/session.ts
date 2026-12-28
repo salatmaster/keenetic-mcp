@@ -68,6 +68,9 @@ async function deriveNdw4Keys(
   };
 }
 
+/** The first ndw4 step got no reply to act on: nothing was proven or refused. */
+class Ndw4Unanswered extends AuthError {}
+
 export class Session {
   /** The router randomises the cookie name, so both parts are stored verbatim. */
   private cookie: string | null = null;
@@ -143,17 +146,32 @@ export class Session {
   }
 
   protected async authenticate(): Promise<void> {
-    const probe = await this.send('GET', '/auth');
+    let probe = await this.send('GET', '/auth');
     if (probe.status === 200) return;
 
     // 5.2 adds ndw4 and, on some builds, stops accepting ndw2 altogether:
     // a Hopper on 5.2 Beta 3 rejects the ndw2 key for the right password.
     const ndw4 = ndw4Endpoint(probe.headers.get('WWW-Authenticate'));
-    if (ndw4 && this.ndw4Available()) return this.authenticateNdw4(ndw4);
+    let unanswered: Ndw4Unanswered | null = null;
+    if (ndw4 && this.ndw4Available()) {
+      try {
+        return await this.authenticateNdw4(ndw4);
+      } catch (error) {
+        // A Giga on 5.2 Beta 5 offers both and leaves the first ndw4 step
+        // unanswered. Nothing has been proven or refused at that point, so ndw2
+        // is still fair to try if the router offers it. Any other failure stands.
+        if (!(error instanceof Ndw4Unanswered) || !probe.headers.get('X-NDM-Challenge')) throw error;
+        unanswered = error;
+      }
+      // The first challenge may not outlive the ndw4 attempt, so take a fresh one.
+      probe = await this.send('GET', '/auth');
+      if (probe.status === 200) return;
+    }
 
     const realm = probe.headers.get('X-NDM-Realm');
     const challenge = probe.headers.get('X-NDM-Challenge');
     if (!realm || !challenge) {
+      if (unanswered) throw unanswered;
       throw new AuthError(
         ndw4
           ? `The router at ${this.opts.host} only offers the ndw4 login, which needs Node 24.7 ` +
@@ -169,9 +187,11 @@ export class Session {
     if (res.status !== 200) {
       throw new AuthError(
         `The router rejected credentials for user "${this.opts.login}" (HTTP ${res.status}).` +
-          (ndw4
-            ? ` It also offers the newer ndw4 login, which needs Node 24.7 or later; this is ${process.version}.`
-            : '')
+          (unanswered
+            ? ' This was the older ndw2 login, tried because the router did not answer the first ndw4 step.'
+            : ndw4
+              ? ` It also offers the newer ndw4 login, which needs Node 24.7 or later; this is ${process.version}.`
+              : '')
       );
     }
   }
@@ -193,7 +213,7 @@ export class Session {
       new AuthError(`The router rejected credentials for user "${login}" (ndw4: ${why}).`);
 
     const clientNonce = randomBytes(16).toString('base64');
-    const challenge = await this.ndw4Phase(endpoint, { login, nonce: clientNonce }, rejected);
+    const challenge = await this.ndw4Phase(endpoint, { login, nonce: clientNonce }, rejected, true);
 
     const { salt, nonce, iter, memcost } = challenge;
     const saltBytes = typeof salt === 'string' ? Buffer.from(salt, 'base64') : Buffer.alloc(0);
@@ -242,10 +262,16 @@ export class Session {
   private async ndw4Phase(
     endpoint: string,
     body: Record<string, string>,
-    rejected: (why: string) => AuthError
+    rejected: (why: string) => AuthError,
+    first = false
   ): Promise<Record<string, unknown>> {
     const res = await this.send('POST', endpoint, body);
     const data = res.headers.get('X-NDM-Data');
+    if (!data && first) {
+      throw new Ndw4Unanswered(
+        `The router at ${this.opts.host} did not answer the first ndw4 step (no X-NDM-Data, HTTP ${res.status}).`
+      );
+    }
     if (!data) throw rejected(`no X-NDM-Data in the reply (HTTP ${res.status})`);
     let reply: Record<string, unknown>;
     try {

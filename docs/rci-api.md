@@ -72,6 +72,12 @@ a Keenetic Hopper (KN-3810) on 5.2 Beta 3 answers 401 to the ndw2 key for the
 right password, while a Netcraze Speedster on 5.2 Beta 1 still takes it. So a
 client has to prefer ndw4 when it is offered.
 
+The opposite happens too: a Keenetic Giga (KN-1011) on 5.2 Beta 5 offers both,
+answers the first ndw4 POST with a 401 that has no `X-NDM-Data`, and still takes
+ndw2. Nothing has been proven or refused at that point, so this server then
+fetches a fresh challenge from `GET /auth` and logs in over ndw2, if the router
+offers it. Any later ndw4 failure, or an `error` in a reply, stands as it is.
+
 ndw4 is SCRAM over SHA3-512 with Argon2id instead of PBKDF2, in three POSTs to
 the advertised endpoint. The router answers each in a base64 JSON `X-NDM-Data`
 header, and checks the client while the client checks the router. The full

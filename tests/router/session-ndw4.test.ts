@@ -20,7 +20,15 @@ const hmac = (key: Buffer, message: string): Buffer =>
  * from the client, so the two can disagree. It knows `routerPassword`, which
  * may differ from the one the client was given.
  */
-function fakeRouter(opts: { routerPassword?: string; checksProof?: boolean } = {}) {
+function fakeRouter(
+  opts: {
+    routerPassword?: string;
+    checksProof?: boolean;
+    /** Leaves the first ndw4 step without X-NDM-Data, as a Giga on 5.2 Beta 5 does. */
+    silentFirstStep?: boolean;
+    offersNdw2?: boolean;
+  } = {}
+) {
   const salted = crypto.argon2Sync('argon2id', {
     message: opts.routerPassword ?? PASSWORD,
     nonce: Buffer.from(SALT, 'base64'),
@@ -37,6 +45,7 @@ function fakeRouter(opts: { routerPassword?: string; checksProof?: boolean } = {
   let signature = '';
   const bodies: Array<Record<string, string>> = [];
   let authenticated = false;
+  let probes = 0;
 
   const reply = (status: number, data: unknown): Response =>
     new Response(null, {
@@ -58,14 +67,15 @@ function fakeRouter(opts: { routerPassword?: string; checksProof?: boolean } = {
         : new Response(null, { status: 401 });
     }
     if (init?.method !== 'POST') {
+      probes += 1;
+      const ndw2 = opts.offersNdw2 !== false;
       return new Response(null, {
         status: 401,
         headers: {
           'WWW-Authenticate':
-            'x-ndw4-interactive endpoint="/auth" data="e30=", ' +
-            'x-ndw2-interactive realm="Keenetic Test" challenge="abc" session_cookie="Xk3"',
-          'X-NDM-Realm': 'Keenetic Test',
-          'X-NDM-Challenge': 'abc',
+            'x-ndw4-interactive endpoint="/auth" data="e30="' +
+            (ndw2 ? ', x-ndw2-interactive realm="Keenetic Test" challenge="abc" session_cookie="Xk3"' : ''),
+          ...(ndw2 ? { 'X-NDM-Realm': 'Keenetic Test', 'X-NDM-Challenge': 'abc' } : {}),
           'Set-Cookie': 'Xk3=sid-1; Path=/; Max-Age=20'
         }
       });
@@ -73,7 +83,16 @@ function fakeRouter(opts: { routerPassword?: string; checksProof?: boolean } = {
 
     const body = JSON.parse(String(init.body)) as Record<string, string>;
     bodies.push(body);
+    if (body['password'] !== undefined) {
+      const md5 = crypto
+        .createHash('md5')
+        .update(`${body['login']}:Keenetic Test:${opts.routerPassword ?? PASSWORD}`)
+        .digest('hex');
+      authenticated = body['password'] === crypto.createHash('sha256').update(`abc${md5}`).digest('hex');
+      return new Response(null, { status: authenticated ? 200 : 401 });
+    }
     if (body['proof'] === undefined && body['signature-proof'] === undefined) {
+      if (opts.silentFirstStep) return new Response(null, { status: 401 });
       const nonce = `${body['nonce']}${SERVER_NONCE}`;
       authMessage =
         `login1=${body['login']},nonce1=${body['nonce']};` +
@@ -96,7 +115,7 @@ function fakeRouter(opts: { routerPassword?: string; checksProof?: boolean } = {
   });
 
   vi.stubGlobal('fetch', fetchMock);
-  return bodies;
+  return Object.assign(bodies, { probes: () => probes });
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -139,7 +158,42 @@ describe.skipIf(!hasArgon2)('Session over ndw4', () => {
 
     const session = new Session({ host: '192.0.2.1', login: LOGIN, password: PASSWORD });
     await expect(session.request('GET', '/rci/show/version')).rejects.toThrow(/ndw4: bad proof/);
+    // A refusal is an answer: ndw2 is not tried on top of it.
     expect(bodies).toHaveLength(2);
+  });
+
+  it('falls back to ndw2 with a fresh challenge when the first ndw4 step goes unanswered', async () => {
+    const bodies = fakeRouter({ silentFirstStep: true });
+
+    const session = new Session({ host: '192.0.2.1', login: LOGIN, password: PASSWORD });
+    const res = await session.request('GET', '/rci/show/version');
+
+    expect(res.status).toBe(200);
+    expect(bodies.map(b => Object.keys(b).sort())).toEqual([
+      ['login', 'nonce'],
+      ['login', 'password']
+    ]);
+    expect(bodies.probes()).toBe(2);
+  });
+
+  it('says ndw2 was a fallback when the router refuses it too', async () => {
+    const bodies = fakeRouter({ silentFirstStep: true, routerPassword: 'other' });
+
+    const session = new Session({ host: '192.0.2.1', login: LOGIN, password: PASSWORD });
+    await expect(session.request('GET', '/rci/show/version')).rejects.toThrow(
+      /HTTP 401\)\. This was the older ndw2 login, tried because the router did not answer the first ndw4 step/
+    );
+    expect(bodies).toHaveLength(2);
+  });
+
+  it('does not fall back when the router offers only ndw4', async () => {
+    const bodies = fakeRouter({ silentFirstStep: true, offersNdw2: false });
+
+    const session = new Session({ host: '192.0.2.1', login: LOGIN, password: PASSWORD });
+    await expect(session.request('GET', '/rci/show/version')).rejects.toThrow(
+      /did not answer the first ndw4 step/
+    );
+    expect(bodies).toHaveLength(1);
   });
 
   it('stops before the last step when the router cannot prove it knows the password', async () => {

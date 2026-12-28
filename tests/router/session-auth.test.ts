@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { createHash } from 'node:crypto';
-import { Session } from '../../src/router/session.js';
-import { AuthError, TransportError } from '../../src/router/errors.js';
+import { Session, describeError, schemeFor } from '../../src/router/session.js';
+import { AuthError } from '../../src/router/errors.js';
 
 const HOST = '192.0.2.1';
 const LOGIN = 'admin';
@@ -79,7 +79,14 @@ describe('Session authentication', () => {
 
     const session = new Session({ host: HOST, login: LOGIN, password: PASSWORD });
     await expect(session.request('GET', '/rci/show/version')).rejects.toThrow(AuthError);
-    await expect(session.request('GET', '/rci/show/version')).rejects.toThrow(/KeenDNS|remote/i);
+    await expect(session.request('GET', '/rci/show/version')).rejects.toThrow(/offered neither login/);
+  });
+
+  it('over KeenDNS, says remote access needs ndw4', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 401 })));
+
+    const session = new Session({ host: 'home.keenetic.pro', login: LOGIN, password: PASSWORD });
+    await expect(session.request('GET', '/rci/show/version')).rejects.toThrow(/KeenDNS.*ndw4.*5\.2/);
   });
 
   it('reports rejected credentials distinctly from a missing challenge', async () => {
@@ -94,99 +101,6 @@ describe('Session authentication', () => {
 
     const session = new Session({ host: HOST, login: LOGIN, password: PASSWORD });
     await expect(session.request('GET', '/rci/show/version')).rejects.toThrow(/rejected credentials/i);
-  });
-
-  it('tries HTTPS first for bare hosts and reuses it without logging errors', async () => {
-    const seenUrls: string[] = [];
-    const logs: string[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string | URL) => {
-        seenUrls.push(String(url));
-        return new Response('{"ok":true}', { status: 200 });
-      })
-    );
-
-    const session = new Session({
-      host: 'example.keenetic.link',
-      login: LOGIN,
-      password: PASSWORD,
-      log: msg => logs.push(msg)
-    });
-    await session.request('GET', '/rci/a');
-    await session.request('GET', '/rci/b');
-
-    expect(seenUrls).toEqual([
-      'https://example.keenetic.link/rci/a',
-      'https://example.keenetic.link/rci/b'
-    ]);
-    expect(logs).toEqual([]);
-  });
-
-  it('falls back to HTTP when HTTPS fails, logs it, and reuses HTTP thereafter', async () => {
-    const seenUrls: string[] = [];
-    const logs: string[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string | URL) => {
-        const u = String(url);
-        seenUrls.push(u);
-        if (u.startsWith('https://')) {
-          throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
-        }
-        return new Response('{"ok":true}', { status: 200 });
-      })
-    );
-
-    const session = new Session({
-      host: '192.168.1.1',
-      login: LOGIN,
-      password: PASSWORD,
-      log: msg => logs.push(msg)
-    });
-    expect((await session.request('GET', '/rci/a')).status).toBe(200);
-    expect((await session.request('GET', '/rci/b')).status).toBe(200);
-
-    expect(seenUrls).toEqual([
-      'https://192.168.1.1/rci/a',
-      'http://192.168.1.1/rci/a',
-      'http://192.168.1.1/rci/b'
-    ]);
-    expect(logs).toHaveLength(1);
-    expect(logs[0]).toContain('HTTPS');
-    expect(logs[0]).toContain('ECONNREFUSED');
-    expect(logs[0]).toContain('falling back to HTTP');
-  });
-
-  it('logs both HTTPS and HTTP failures and throws TransportError when neither connects', async () => {
-    const logs: string[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string | URL) => {
-        const u = String(url);
-        if (u.startsWith('https://')) {
-          throw new TypeError('fetch failed', { cause: { code: 'EPROTO' } });
-        }
-        throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
-      })
-    );
-
-    const session = new Session({
-      host: '192.168.1.1',
-      login: LOGIN,
-      password: PASSWORD,
-      log: msg => logs.push(msg)
-    });
-    const error = await session.request('GET', '/rci/a').catch(err => err);
-
-    expect(error).toBeInstanceOf(TransportError);
-    expect((error as Error).message).toContain('EPROTO');
-    expect((error as Error).message).toContain('ECONNREFUSED');
-    expect(logs).toHaveLength(2);
-    expect(logs[0]).toContain('HTTPS');
-    expect(logs[0]).toContain('EPROTO');
-    expect(logs[1]).toContain('HTTP');
-    expect(logs[1]).toContain('ECONNREFUSED');
   });
 });
 
@@ -278,5 +192,63 @@ describe('Session retry behaviour', () => {
     const res = await session.request('GET', '/rci/a');
     expect(res.status).toBe(200);
     expect(authPosts).toBe(2);
+  });
+});
+
+describe('the scheme a host is reached over', () => {
+  it.each([
+    ['home.keenetic.pro', 'https'],
+    ['home.keenetic.link', 'https'],
+    ['home.keenetic.name', 'https'],
+    ['home.netcraze.pro', 'https'],
+    ['Home.Netcraze.Link.', 'https'],
+    ['home.crazedns.ru:443', 'https'],
+    ['192.168.1.1', 'http'],
+    ['my.keenetic.net', 'http'],
+    ['keenetic.pro', 'http'],
+    ['notkeenetic.pro', 'http'],
+    ['router.lan', 'http']
+  ])('%s goes over %s', (host, scheme) => {
+    expect(schemeFor(host)).toBe(scheme);
+  });
+
+  // No fallback: a failed handshake to a KeenDNS name must not turn into a
+  // plain HTTP login across the internet.
+  it('never falls back to HTTP for a KeenDNS name', async () => {
+    const seen: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        seen.push(String(url));
+        throw new TypeError('fetch failed', { cause: { code: 'ERR_TLS_CERT_ALTNAME_INVALID' } });
+      })
+    );
+
+    const session = new Session({ host: 'home.keenetic.link', login: LOGIN, password: PASSWORD });
+    await expect(session.request('GET', '/rci/show/version')).rejects.toThrow(
+      /https:\/\/home\.keenetic\.link\/rci\/show\/version failed: fetch failed \(ERR_TLS_CERT_ALTNAME_INVALID\)/
+    );
+    expect(seen).toEqual(['https://home.keenetic.link/rci/show/version']);
+  });
+
+  it('keeps a LAN address on HTTP', async () => {
+    const seen: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        seen.push(String(url));
+        return new Response('{}', { status: 200 });
+      })
+    );
+
+    await new Session({ host: HOST, login: LOGIN, password: PASSWORD }).request('GET', '/rci/a');
+    expect(seen).toEqual([`http://${HOST}/rci/a`]);
+  });
+
+  it('reports the reason fetch keeps in its cause', () => {
+    expect(describeError(new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }))).toBe(
+      'fetch failed (ECONNREFUSED)'
+    );
+    expect(describeError(new Error('plain'))).toBe('plain');
   });
 });

@@ -1,31 +1,13 @@
 import * as crypto from 'node:crypto';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { AuthError, TransportError } from './errors.js';
-import { str } from '../shape/record.js';
+import { asRecord, str } from '../shape/record.js';
 
 export interface SessionOptions {
   host: string;
   login: string;
   password: string;
   timeoutMs?: number;
-  log?: (message: string) => void;
-}
-
-function defaultLog(message: string): void {
-  // stderr only: stdout carries the MCP protocol stream in stdio mode.
-  process.stderr.write(`${message}\n`);
-}
-
-export function describeError(cause: unknown): string {
-  if (!(cause instanceof Error)) return String(cause);
-  const inner = cause.cause;
-  if (inner && typeof inner === 'object') {
-    const code = (inner as { code?: unknown }).code;
-    const msg = (inner as { message?: unknown }).message;
-    if (typeof code === 'string' && code) return `${cause.message} (${code})`;
-    if (typeof msg === 'string' && msg) return `${cause.message} (${msg})`;
-  }
-  return cause.message;
 }
 
 /**
@@ -43,6 +25,41 @@ function deriveAuthKey(
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+
+/**
+ * KeenDNS zones, old and current. Names there reach the router over the
+ * internet, where the router serves a Let's Encrypt certificate for the name.
+ */
+const KEENDNS_ZONES = [
+  'keenetic.pro',
+  'keenetic.link',
+  'keenetic.name',
+  'netcraze.pro',
+  'netcraze.link',
+  'netcraze.ru',
+  'netcraze.club',
+  'crazedns.ru'
+];
+
+/**
+ * HTTPS for a KeenDNS name, with no fallback: such a name crosses the internet,
+ * and falling back to HTTP on a failed handshake would let anyone on the path
+ * force the login and the session cookie into the clear. Everything else, a LAN
+ * address or `my.keenetic.net`, stays on HTTP: the router's certificate is not
+ * issued for those, so HTTPS would only fail there.
+ */
+export function schemeFor(host: string): 'https' | 'http' {
+  const name = host.toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+  return KEENDNS_ZONES.some(zone => name.endsWith(`.${zone}`)) ? 'https' : 'http';
+}
+
+/** fetch() says only "fetch failed"; the reason, such as ECONNREFUSED, is in `cause`. */
+export function describeError(cause: unknown): string {
+  if (!(cause instanceof Error)) return String(cause);
+  const inner = asRecord(cause.cause);
+  const detail = str(inner, 'code') || str(inner, 'message');
+  return detail ? `${cause.message} (${detail})` : cause.message;
+}
 
 /**
  * `crypto.argon2` arrived in Node 24.7. Looked up rather than imported, so the
@@ -91,13 +108,8 @@ export class Session {
   private cookie: string | null = null;
   /** Set while an authentication is in flight so concurrent callers share it. */
   private authInFlight: Promise<void> | null = null;
-  /** Cached once HTTPS succeeds or falls back to HTTP for this bare host. */
-  private scheme: 'https' | 'http' | null = null;
-  private readonly log: (message: string) => void;
 
-  constructor(private readonly opts: SessionOptions) {
-    this.log = opts.log ?? defaultLog;
-  }
+  constructor(private readonly opts: SessionOptions) {}
 
   /**
    * Lazy authentication: the first 401 drives the handshake, then the call
@@ -131,17 +143,12 @@ export class Session {
     return this.authInFlight;
   }
 
-  private async fetchWithScheme(
-    scheme: 'https' | 'http',
-    method: 'GET' | 'POST',
-    path: string,
-    body?: unknown
-  ): Promise<Response> {
+  protected async send(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response> {
     const headers: Record<string, string> = {};
     if (this.cookie) headers['cookie'] = this.cookie;
     if (body !== undefined) headers['content-type'] = 'application/json';
 
-    const url = `${scheme}://${this.opts.host}${path}`;
+    const url = `${schemeFor(this.opts.host)}://${this.opts.host}${path}`;
     // Built stepwise rather than with a ternary: under exactOptionalPropertyTypes
     // an explicit `body: undefined` is not the same as omitting the property.
     const init: RequestInit = {
@@ -152,53 +159,14 @@ export class Session {
     };
     if (body !== undefined) init.body = JSON.stringify(body);
 
-    return fetch(url, init);
-  }
-
-  protected async send(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response> {
-    if (this.scheme !== null) {
-      const scheme = this.scheme;
-      const url = `${scheme}://${this.opts.host}${path}`;
-      let res: Response;
-      try {
-        res = await this.fetchWithScheme(scheme, method, path, body);
-      } catch (cause) {
-        const reason = describeError(cause);
-        this.log(`keenetic-mcp: ${scheme.toUpperCase()} ${method} ${url} failed: ${reason}`);
-        throw new TransportError(`${method} ${url} failed: ${reason}.`);
-      }
-      this.captureCookie(res);
-      return res;
-    }
-
-    const httpsUrl = `https://${this.opts.host}${path}`;
-    let httpsReason: string;
+    let res: Response;
     try {
-      const res = await this.fetchWithScheme('https', method, path, body);
-      this.scheme = 'https';
-      this.captureCookie(res);
-      return res;
-    } catch (httpsCause) {
-      httpsReason = describeError(httpsCause);
-      this.log(
-        `keenetic-mcp: HTTPS ${method} ${httpsUrl} failed (${httpsReason}), falling back to HTTP`
-      );
+      res = await fetch(url, init);
+    } catch (cause) {
+      throw new TransportError(`${method} ${url} failed: ${describeError(cause)}.`);
     }
-
-    const httpUrl = `http://${this.opts.host}${path}`;
-    try {
-      const res = await this.fetchWithScheme('http', method, path, body);
-      this.scheme = 'http';
-      this.captureCookie(res);
-      return res;
-    } catch (httpCause) {
-      const httpReason = describeError(httpCause);
-      this.log(`keenetic-mcp: HTTP ${method} ${httpUrl} failed (${httpReason})`);
-      throw new TransportError(
-        `${method} ${httpsUrl} failed (${httpsReason}); ` +
-          `HTTP fallback ${httpUrl} failed (${httpReason}).`
-      );
-    }
+    this.captureCookie(res);
+    return res;
   }
 
   protected captureCookie(res: Response): void {
@@ -225,9 +193,11 @@ export class Session {
         ndw4
           ? `The router at ${this.opts.host} only offers the ndw4 login, which needs Node 24.7 ` +
               `or later; this is ${process.version}.`
-          : `The router at ${this.opts.host} did not return an X-NDM-Challenge. ` +
-              'This endpoint does not use the LAN challenge scheme - remote access over ' +
-              'KeenDNS is not supported in this version.'
+          : `The router at ${this.opts.host} offered neither login: no X-NDM-Challenge and no ndw4. ` +
+              (schemeFor(this.opts.host) === 'https'
+                ? 'Over KeenDNS the router leaves out the X-NDM headers, so remote access needs ' +
+                  'the ndw4 login of KeeneticOS 5.2 or later.'
+                : 'Check that the address is the router itself, not something in front of it.')
       );
     }
 

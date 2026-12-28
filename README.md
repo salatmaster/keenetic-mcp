@@ -219,6 +219,7 @@ expensive ones. The tool set adapts to what each router actually has. Tried so f
 | Keenetic Sprinter (KN-3710) | 5.2 Beta 3 | `ping` and `traceroute` |
 | Keenetic Hopper (KN-3810) | 5.2 Beta 4 | the 5.2 login, everyday use |
 | Netcraze Speedster (NC-3013) | 5.2 Beta 1 | setup, system info, internet status, devices |
+| Keenetic Hero 4G+ (KN-2311) | 5.2.2 | access over KeenDNS, by HTTPS |
 
 Other models on 5.1: Giga (KN-1010), Hero (KN-1011, KN-1012), Start and Starter (KN-1111, KN-1112,
 KN-1121), Air and Explorer (KN-1613, KN-1621), Extra and Carrier (KN-1713, KN-1714, KN-1721), Ultra and
@@ -226,6 +227,11 @@ Titan (KN-1810, KN-1812). If yours works, or does not, an issue saying so helps 
 
 **On 5.2, use Node 24.7 or later.** Newer 5.2 builds accept only the ndw4 login, which needs it. On
 older Node the server falls back to the previous login, which 5.1 accepts and 5.2 may not.
+
+**Away from home, use the KeenDNS name.** Set `KEENETIC_HOST` to it, for example `home.keenetic.pro`. A
+KeenDNS name is always reached over HTTPS, never HTTP, and its certificate has to check out. Any other
+address, the LAN one included, stays on HTTP. It needs 5.2 or later, and the router's web interface
+open to the internet in the KeenDNS settings.
 
 ## FAQ
 

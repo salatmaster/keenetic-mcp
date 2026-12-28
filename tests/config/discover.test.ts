@@ -73,6 +73,17 @@ describe('identifyRouter', () => {
     ).resolves.toBeNull();
   });
 
+  it('asks a KeenDNS name over HTTPS', async () => {
+    const fetchImpl = vi.fn(
+      async (_url: string | URL) =>
+        new Response(null, { status: 401, headers: { 'X-NDM-Realm': 'Keenetic Hero' } })
+    );
+    await expect(
+      identifyRouter('home.keenetic.link', fetchImpl as unknown as typeof fetch)
+    ).resolves.toEqual({ realm: 'Keenetic Hero' });
+    expect(String(fetchImpl.mock.calls[0]![0])).toBe('https://home.keenetic.link/auth');
+  });
+
   it('returns null when nothing answers', async () => {
     const fetchImpl = vi.fn(async () => {
       throw new Error('ECONNREFUSED');

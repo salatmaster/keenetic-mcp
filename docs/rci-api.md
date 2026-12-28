@@ -104,8 +104,12 @@ will differ on yours, so it has to come from the response rather than a
 constant.
 
 **Over KeenDNS the `X-NDM-*` headers are absent.** Defaulting them to empty
-strings produces a hash of empty input and an opaque 401. Remote access uses a
-different scheme, not covered here.
+strings produces a hash of empty input and an opaque 401. So remote access
+works only with the ndw4 login, which carries everything in `WWW-Authenticate`
+and `X-NDM-Data`: on a Keenetic Hero 4G+ (KN-2311) on 5.2.2 it logs in over
+KeenDNS like on the LAN. A KeenDNS name serves a Let's Encrypt certificate for
+itself, so it is reached over HTTPS; a LAN address has no certificate issued
+for it and stays on HTTP.
 
 Requests originating from `127.0.0.1`, which means from inside the router under
 Entware, need no credentials at all.

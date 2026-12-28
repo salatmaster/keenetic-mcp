@@ -25,7 +25,10 @@ never sends one router's password to another.
 ## What it does not do
 
 No cloud, no telemetry, no outbound connection to anything but your router. It
-runs on your machine and speaks to the router over your LAN.
+runs on your machine and speaks to the router over your LAN, or over HTTPS when
+the router is given by its KeenDNS name. A KeenDNS name never falls back to
+plain HTTP, so a failed or tampered handshake stops the connection rather than
+sending the login in the clear.
 
 ## Reducing what it can do
 

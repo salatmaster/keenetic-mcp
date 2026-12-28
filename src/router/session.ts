@@ -1,7 +1,7 @@
 import * as crypto from 'node:crypto';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { AuthError, TransportError } from './errors.js';
-import { str } from '../shape/record.js';
+import { asRecord, str } from '../shape/record.js';
 
 export interface SessionOptions {
   host: string;
@@ -25,6 +25,41 @@ function deriveAuthKey(
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+
+/**
+ * KeenDNS zones, old and current. Names there reach the router over the
+ * internet, where the router serves a Let's Encrypt certificate for the name.
+ */
+const KEENDNS_ZONES = [
+  'keenetic.pro',
+  'keenetic.link',
+  'keenetic.name',
+  'netcraze.pro',
+  'netcraze.link',
+  'netcraze.ru',
+  'netcraze.club',
+  'crazedns.ru'
+];
+
+/**
+ * HTTPS for a KeenDNS name, with no fallback: such a name crosses the internet,
+ * and falling back to HTTP on a failed handshake would let anyone on the path
+ * force the login and the session cookie into the clear. Everything else, a LAN
+ * address or `my.keenetic.net`, stays on HTTP: the router's certificate is not
+ * issued for those, so HTTPS would only fail there.
+ */
+export function schemeFor(host: string): 'https' | 'http' {
+  const name = host.toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+  return KEENDNS_ZONES.some(zone => name.endsWith(`.${zone}`)) ? 'https' : 'http';
+}
+
+/** fetch() says only "fetch failed"; the reason, such as ECONNREFUSED, is in `cause`. */
+export function describeError(cause: unknown): string {
+  if (!(cause instanceof Error)) return String(cause);
+  const inner = asRecord(cause.cause);
+  const detail = str(inner, 'code') || str(inner, 'message');
+  return detail ? `${cause.message} (${detail})` : cause.message;
+}
 
 /**
  * `crypto.argon2` arrived in Node 24.7. Looked up rather than imported, so the
@@ -113,7 +148,7 @@ export class Session {
     if (this.cookie) headers['cookie'] = this.cookie;
     if (body !== undefined) headers['content-type'] = 'application/json';
 
-    const url = `http://${this.opts.host}${path}`;
+    const url = `${schemeFor(this.opts.host)}://${this.opts.host}${path}`;
     // Built stepwise rather than with a ternary: under exactOptionalPropertyTypes
     // an explicit `body: undefined` is not the same as omitting the property.
     const init: RequestInit = {
@@ -128,7 +163,7 @@ export class Session {
     try {
       res = await fetch(url, init);
     } catch (cause) {
-      throw new TransportError(`${method} ${url} failed: ${(cause as Error).message}.`);
+      throw new TransportError(`${method} ${url} failed: ${describeError(cause)}.`);
     }
     this.captureCookie(res);
     return res;
@@ -158,9 +193,11 @@ export class Session {
         ndw4
           ? `The router at ${this.opts.host} only offers the ndw4 login, which needs Node 24.7 ` +
               `or later; this is ${process.version}.`
-          : `The router at ${this.opts.host} did not return an X-NDM-Challenge. ` +
-              'This endpoint does not use the LAN challenge scheme - remote access over ' +
-              'KeenDNS is not supported in this version.'
+          : `The router at ${this.opts.host} offered neither login: no X-NDM-Challenge and no ndw4. ` +
+              (schemeFor(this.opts.host) === 'https'
+                ? 'Over KeenDNS the router leaves out the X-NDM headers, so remote access needs ' +
+                  'the ndw4 login of KeeneticOS 5.2 or later.'
+                : 'Check that the address is the router itself, not something in front of it.')
       );
     }
 

@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, posix, win32 } from 'node:path';
+import { schemeFor } from '../router/session.js';
 import { asRecord } from '../shape/record.js';
 import { readJsonObject } from './json-file.js';
 
@@ -31,14 +32,14 @@ export function parseGateway(platform: NodeJS.Platform, stdout: string): string 
 /**
  * Confirms a host is a Keenetic by asking for /auth and reading the realm,
  * which is the same signal the session layer authenticates against. Anything
- * else answering on port 80 will not carry that header.
+ * else answering there will not carry that header. Same scheme as the session.
  */
 export async function identifyRouter(
   host: string,
   fetchImpl: typeof fetch = fetch
 ): Promise<{ realm: string } | null> {
   try {
-    const res = await fetchImpl(`http://${host}/auth`, {
+    const res = await fetchImpl(`${schemeFor(host)}://${host}/auth`, {
       signal: AbortSignal.timeout(4000),
       redirect: 'manual'
     });
